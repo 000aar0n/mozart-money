@@ -1,0 +1,99 @@
+<!doctype html><meta charset="utf-8"><title>Mozart Money browser tests</title>
+<style>body{font:15px system-ui}pre{white-space:pre-wrap}iframe{width:390px;height:844px;border:1px solid}</style>
+<h1>Running</h1><pre id="log">Input | Expected | Actual | Status
+---|---|---|---
+</pre><iframe src="index.html#pricing"></iframe>
+<script>
+const frame=document.querySelector('iframe'),log=document.querySelector('#log'),title=document.querySelector('h1');
+let pass=0,fail=0;
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+function test(name,expected,actual){const ok=String(expected)===String(actual);log.textContent+=[name,expected,actual,ok?'PASS':'FAIL'].join(' | ')+'\n';ok?pass++:fail++}
+frame.onload=async()=>{
+ frame.onload=null;
+ let doc=frame.contentDocument,w=frame.contentWindow,$=k=>doc.querySelector(k),many=k=>[...doc.querySelectorAll(k)],inp=k=>$('[name="'+k+'"]'),out=()=>$('#out').innerText;
+ const go=async r=>{if(w.location.hash!=='#'+r){await new Promise(res=>{w.addEventListener('hashchange',res,{once:true});w.location.hash=r})}else if($('#reset'))$('#reset').click()};
+ const set=(k,v)=>{let i=inp(k);if(!i)throw Error(k);if(i.type==='checkbox')i.checked=v;else i.value=v;i.dispatchEvent(new Event('input',{bubbles:true}))};
+ const edit=obj=>{for(let [k,v] of Object.entries(obj))set(k,v);$('#form').requestSubmit()};
+ function check(name,...want){let t=out(),a=want.map(x=>t.includes(x)?x:'MISSING '+x);if(/undefined|NaN|Infinity|\u2014/.test(t))a.push('bad output');test(name,want.join(' / '),a.join(' / '))}
+ try{
+ await doc.fonts.ready;
+ check('$150, 3 + 6 + 2 h','11 hours','$13.64/hr','about $14','8 hours offstage');
+ edit({cost:30});check('Same job, $30 cost','$10.91/hr','about $11');
+ edit({kind:'Private lesson',offer:40,hours:1,travel:1,prep:.25,cost:0});check('Lesson $40, 1 + 1 + 0.25 h','2.25 hours','$17.78/hr','about $18','per month');
+ edit({hours:0,prep:0,travel:0});check('Zero hours','Add some hours');
+ edit({hours:1,offer:10,cost:20});check('Costs exceed pay','$10 in uncovered costs');
+ edit({hours:25});check('25 hours','0 to 24');edit({hours:23,travel:2});check('23 plus 2 travel','within 24 hours');
+ await go('tax');check('Freelancer $1,000','$250 to $300','≈ $141');
+ edit({amount:'$1,000',expenses:200});check('$1,000 less $200','$800','$200 to $240');
+ edit({amount:0});check('Zero payment','Enter a payment');
+ edit({amount:''});check('Empty payment','Enter a payment');
+ edit({amount:60,expenses:''});check('First $60','$15 to $18','cannot establish');
+ edit({amount:1000,status:'Employee',held:'Yes'});check('Employee, withheld','Check your pay stub');
+ test('No contractor reserve for W-2',false,out().includes('$250'));
+ await go('streaming');check('10,000 Spotify, $200 gig','$30 to $50','50,000 plays gross');
+ edit({share:50});check('50% owned','$15 to $25');
+ edit({cut:20});check('20% then 50%','$30 to $50','$24 to $40','$12 to $20','125,000 plays');
+ edit({streams:'1,000,000',cut:0,share:100});check('1 million','$3,000 to $5,000');
+ edit({streams:0});check('Zero streams','$0');
+ edit({cut:100});check('Full cut','no number of plays');
+ edit({cut:'',share:''});check('Unknown shares','before unknown cuts');
+ edit({share:101});check('Share 101%','0 to 100');
+ edit({share:100,streams:1.5});check('Fractional stream','whole number');
+ await go('budget');check('$400/$800/$1,400, $350 fixed, $600 annual','$50 monthly','$400 essentials','No slack','$866.67');
+ check('3 months, $300 saved','$1,200 buffer target','$900');
+ edit({fixed:600,annual:0});check('$600 fixed vs $400 income','$200 gap');
+ edit({annual:600});check('Add $600 annual costs','$250 gap');
+ edit({bad:1500});check('Reversed months','exceeds the good month');
+ await go('contract');check('Blank checklist','No verdict');
+ edit({pay:true,hurry:true,master:true});check('Fee, rush, masters','3 red','Do not sign this today','music lawyer');
+ $('#reset').click();edit({clear:true,short:true,keep:true,written:true});check('Pay, short term, masters kept, written splits','4 green','adult');
+ $('#reset').click();edit({advance:true});check('Unclear recoupment','1 yellow','What is recoupable, from whose share, at what rate?');
+ await go('split');check('Two writers','50% + 50%');
+ edit({count:3,part1:5,part2:3,part3:2});check('Weights 5/3/2','50% + 30% + 20%');
+ edit({part1:1,part2:1,part3:1});check('Three equal','33.4% + 33.3% + 33.3%','Total 100%');
+ edit({count:2,method:'Percentages',part1:60,part2:60});check('60% + 60%','120%','confirm');
+ $('#normalize').click();check('Confirmed normalization','50% + 50%');
+ edit({count:1});check('One person','100%','featured artists');
+ $('#reset').click();edit({count:10});check('Ten parts','100% across 10 parts','Part 10 (Writer) 10%');
+ for(let [k,f] of Object.entries({pricing:'hours',tax:'amount',streaming:'streams',budget:'fixed',split:'part1'})){
+ await go(k);let ok=0;for(let bad of ['','-1','1e99','abc','10000000000000000000']){edit({[f]:bad});if($('[aria-invalid="true"]')&&!/NaN|Infinity|undefined/.test(out()))ok++}test(k+' blank, negative, exponential, nonsense, huge',5,ok);
+ $('#reset').click();test(k+' reset',true,!$('[aria-invalid="true"]')&&out().includes('Financial education'));
+ }
+ let cases=[
+ [[0,2,3,3,0],'pricing','hours','3',4],
+ [[1,2,2,1,1],'pricing','experience','Experienced','Student'],
+ [[0,1,1,2],'streaming','cut','20',0],
+ [[0,1,0,0,0],'contract','pay',true,false],
+ [[3,0,1,0,1],'tax','amount','1000',200],
+ [[1,2,2,1,0],'budget','bad','400',300]
+ ];
+ for(let odd of [false,true])for(let [i,[answers,k,f,expected,newValue]] of cases.entries()){
+ await go('ask');$('[data-path="'+i+'"]').click();let good=true;
+ for(let [j,a] of answers.entries()){
+ let pick=()=>many('[data-pick]')[odd?many('[data-pick]').length-1:a].click();
+ let label=$('h1').innerText;pick();$('#back').click();good=good&&$('h1').innerText===label;pick();
+ }
+ let headline=$('.num').innerText,btn=$('.result .btn[href]');
+ if(!btn)throw Error('No handoff '+i);
+ await new Promise(res=>{w.addEventListener('hashchange',res,{once:true});btn.click()});
+ let actual=inp(f).type==='checkbox'?inp(f).checked:inp(f).value;
+ good=good&&w.location.hash==='#'+k&&$('.num').innerText===headline&&out().includes('Financial education')&&(!odd?actual===expected:true);
+ let prev=out();edit({[f]:odd?(f==='pay'?!actual:f==='experience'?'Regular':f==='bad'?100:2):newValue});
+ test('Ask '+(i+1)+(odd?' alternate':'')+' back, '+k+' handoff, edit',true,good&&out()!==prev&&!$('[aria-invalid=true]'));
+ }
+ await go('ask');$('[data-path]').click();$('#restart').click();test('Restart choices',6,many('[data-path]').length);
+ await go('glossary');set('term','zzzzzz');test('Glossary empty state',true,$('#matches').innerText.includes('No matches'));set('term','master');test('Find master',true,$('#term-master').hidden===false);
+ let routes='home ask pricing tax streaming budget contract split tools lessons lesson-1 lesson-2 lesson-3 lesson-4 lesson-5 lesson-6 glossary mistakes about sources'.split(' ');
+ let badRoutes=[],badLabels=[],dash=[],wide=[],headers=new Set(),targets=new Set();
+ for(let r of routes){await go(r);headers.add(doc.title);if(doc.body.innerText.includes('\u2014'))dash.push(r);if(many('input,select').some(e=>!e.labels.length))badLabels.push(r);
+ for(let a of many('a[href^="#"]')){let id=a.hash.slice(1);if(!routes.includes(id)&&id!=='main'&&!id.startsWith('glossary-'))badRoutes.push(id);if(id.startsWith('glossary-'))targets.add(id.slice(9))}
+ for(let width of [320,390,768,1024,1280]){frame.style.width=width+'px';if(doc.documentElement.scrollWidth>width)wide.push(r+width)}
+ frame.style.width='390px';doc.documentElement.style.fontSize='200%';if(doc.documentElement.scrollWidth>390)wide.push(r+' zoom');doc.documentElement.style.fontSize='';
+ }
+ await go('glossary');for(const t of targets)if(!$('#term-'+t))badRoutes.push(t);
+ test('Unique page titles',20,headers.size);test('Broken internal links',0,badRoutes.length);test('Unlabelled forms',0,badLabels.length);test('Em dashes',0,dash.length);
+ test('Horizontal overflow at 5 widths and 200% text','none',wide.join(', ')||'none');
+ }catch(e){fail++;log.textContent+=e.message+' '+e.stack}
+ title.innerText='Completed '+pass+' passed, '+fail+' failed';
+};
+</script>
